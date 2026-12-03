@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Meteor Dodge — one prompt, one game</title>
+<style>
+  html, body { margin: 0; padding: 0; background: #0b0b1e; height: 100%; }
+  body { display: flex; align-items: center; justify-content: center; font-family: monospace; }
+  #wrap { text-align: center; }
+  canvas { background: #0b0b1e; border: 2px solid #ff2e88; border-radius: 8px; max-width: 96vw; }
+  #help { color: #9be7ff; font-size: 14px; margin-top: 8px; }
+  #help b { color: #ffd23f; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="game" width="960" height="540"></canvas>
+  <div id="help">METEOR DODGE — one prompt, one game &nbsp;·&nbsp; ◀ ▶ arrow keys to steer &nbsp;·&nbsp; dodge meteors, <b>+10</b> each &nbsp;·&nbsp; win at <b>500</b> &nbsp;·&nbsp; 3 lives &nbsp;·&nbsp; press <b>R</b> to restart</div>
+</div>
+<script type="module">
+import { WORLD, createGame, stepGame } from './game.js';
+
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+let game = createGame(20261202);
+const keys = { left: false, right: false };
+let last = performance.now();
+
+addEventListener('keydown', (e) => {
+  if (e.key === 'ArrowLeft') { keys.left = true; e.preventDefault(); }
+  if (e.key === 'ArrowRight') { keys.right = true; e.preventDefault(); }
+  if (e.key === 'r' || e.key === 'R') { game = createGame(20261202); }
+});
+addEventListener('keyup', (e) => {
+  if (e.key === 'ArrowLeft') keys.left = false;
+  if (e.key === 'ArrowRight') keys.right = false;
+});
+
+function drawStarfield(t) {
+  ctx.fillStyle = '#0b0b1e';
+  ctx.fillRect(0, 0, WORLD.width, WORLD.height);
+  ctx.fillStyle = '#ffffff';
+  for (let i = 0; i < 90; i++) {
+    const x = (i * 173 + 41) % WORLD.width;
+    const y = (i * 97 + ((t * 12 * (1 + (i % 3))) % WORLD.height)) % WORLD.height;
+    const s = (i % 3) + 1;
+    ctx.globalAlpha = 0.35 + (i % 5) * 0.12;
+    ctx.fillRect(x, y, s, s);
+  }
+  ctx.globalAlpha = 1;
+}
+
+function drawRocket(x, y, invulnerable, t) {
+  if (invulnerable && Math.floor(t * 8) % 2 === 0) return; // blink while shielded
+  ctx.save();
+  ctx.translate(x, y);
+  // Flame
+  ctx.fillStyle = '#ff9f1c';
+  ctx.beginPath();
+  ctx.moveTo(-8, 16); ctx.lineTo(0, 30 + Math.sin(t * 30) * 5); ctx.lineTo(8, 16);
+  ctx.closePath(); ctx.fill();
+  // Body
+  ctx.fillStyle = '#e8e8f0';
+  ctx.beginPath();
+  ctx.moveTo(0, -20); ctx.lineTo(12, 6); ctx.lineTo(8, 16); ctx.lineTo(-8, 16); ctx.lineTo(-12, 6);
+  ctx.closePath(); ctx.fill();
+  // Window + fins
+  ctx.fillStyle = '#19c2ff';
+  ctx.beginPath(); ctx.arc(0, -4, 6, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#ff2e88';
+  ctx.fillRect(-18, 4, 7, 12);
+  ctx.fillRect(11, 4, 7, 12);
+  ctx.restore();
+}
+
+function drawMeteor(m) {
+  ctx.save();
+  ctx.translate(m.x, m.y);
+  ctx.fillStyle = '#8d6e63';
+  ctx.beginPath(); ctx.arc(0, 0, m.radius, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#5d4037';
+  ctx.beginPath(); ctx.arc(-m.radius * 0.3, -m.radius * 0.2, m.radius * 0.4, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(m.radius * 0.35, m.radius * 0.3, m.radius * 0.25, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = '#ff9f1c';
+  ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.arc(0, 0, m.radius + 1.5, 0.4, 2.4); ctx.stroke();
+  ctx.restore();
+}
+
+function drawHud() {
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 26px monospace';
+  ctx.textAlign = 'left';
+  ctx.fillText('SCORE ' + String(game.score).padStart(4, '0'), 16, 36);
+  ctx.textAlign = 'right';
+  ctx.fillText('DODGED ' + game.dodged, WORLD.width - 16, 36);
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#ff2e88';
+  ctx.font = 'bold 22px monospace';
+  ctx.fillText('♥'.repeat(Math.max(0, game.lives)) + '♡'.repeat(Math.max(0, 3 - game.lives)), 16, 68);
+  ctx.fillStyle = '#9be7ff';
+  ctx.font = '16px monospace';
+  ctx.textAlign = 'right';
+  ctx.fillText('WIN AT 500', WORLD.width - 16, 66);
+}
+
+function drawBanner(text, sub) {
+  ctx.fillStyle = 'rgba(11, 11, 30, 0.78)';
+  ctx.fillRect(0, WORLD.height / 2 - 70, WORLD.width, 140);
+  ctx.fillStyle = '#ffd23f';
+  ctx.font = 'bold 52px monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText(text, WORLD.width / 2, WORLD.height / 2 + 8);
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '20px monospace';
+  ctx.fillText(sub, WORLD.width / 2, WORLD.height / 2 + 44);
+}
+
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  stepGame(game, keys, dt);
+  drawStarfield(game.time);
+  for (const m of game.meteors) drawMeteor(m);
+  drawRocket(game.rocketX, WORLD.rocketY, game.time < game.invulnerableUntil, game.time);
+  drawHud();
+  if (game.status === 'won') drawBanner('YOU WIN!', '500 points — the rocket made it through. Press R.');
+  if (game.status === 'lost') drawBanner('GAME OVER', 'Score ' + game.score + ' — press R to fly again.');
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
